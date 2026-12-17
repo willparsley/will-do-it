@@ -75,3 +75,14 @@ test('cleanup prevents a pending timer or an in-flight refresh from scheduling m
   ui.stop(); release(); await flush(); await ui.tick(120_000);
   assert.equal(reads, 1);
 });
+
+test('overnight refresh follows each active source timezone and ignores same-day wakes', () => {
+  const { hasNewRecurrenceDay } = loadTypeScript('lib/workspace-refresh.ts');
+  const before = new Date('2026-12-20T04:59:00Z');
+  const after = new Date('2026-12-20T05:00:00Z');
+  const east = { recurrence_timezone: 'America/New_York' };
+  const west = { recurrence_timezone: 'America/Los_Angeles' };
+  assert.equal(hasNewRecurrenceDay(before, [west, east], after), true);
+  assert.equal(hasNewRecurrenceDay(before, [west, { ...east, stopped_at: '2026-12-18' }], after), false);
+  assert.equal(hasNewRecurrenceDay(after, [west, east], after), false);
+});

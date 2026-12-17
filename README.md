@@ -76,14 +76,27 @@ Non-stacking sources keep one pending instance; stacking sources catch up distin
 missed dates and keep one future instance (at most 1000 dates per refresh).
 New sources use their creator's timezone; legacy sources pin it on first
 generation so devices in different timezones agree. Direct inserts from older
-clients also acquire the source lock and receive an occurrence key. Non-stacking repeats wait the full interval after completion or cancellation:
-weekly means interval × 7 calendar days and monthly adds interval calendar months
-(clamping to the last valid day in shorter months). This applies to early and late
-completion. Weekday/month-day choices place the initial card and reschedule pending
-pattern edits; they do not constrain subsequent non-stacking repeats. Stacking
-continues on its original calendar from its generation cursor without skipping missed periods.
-Apply `20261106222402_completion_based_recurrence.sql` to enable this behavior;
-existing pending dates and archived history are retained.
+clients also acquire the source lock and receive an occurrence key.
+Apply `20261217173948_calendar_rollover.sql` after the Bump migration. Weekly
+schedules with selected weekdays and monthly schedules with a selected day stay
+on their original calendar, even after an early or late completion or cancellation.
+Every N days and weekly/monthly schedules without selected days still wait a full
+interval from completion or cancellation.
+
+For non-stacking daily and fixed calendar schedules, the next scheduled day
+moves the previous unfinished card to Canceled and creates one current card.
+Until then the previous card can still be overdue. Catch-up records each missed
+slot, up to 1000 per pass. The scheduled day identifies the missed occurrence.
+The cancellation timestamp records when generation processed it. A stopped
+source, a closed stream or an end date preventing the next occurrence leaves
+the last card intact. Generation runs on load, on the first visible online refresh
+after a source's day changes, and during push processing for subscribed accounts.
+
+The migration repairs active, single pending successors matching the old elapsed
+calculation. It keeps card IDs, occurrence keys, local times and reminder offsets.
+It skips manual due-day overrides, ambiguous duplicates and edited schedule
+revisions. Archived rows are unchanged.
+
 Dated unfinished cards offer **Bump** beside their due badge on desktop, or in the
 selected card’s actions on mobile. Choose 1 day/week/month or a custom amount
 (1–3650). The bump starts from the due date, or today if overdue, preserves local
@@ -93,7 +106,7 @@ if it would still be today or earlier, it moves to the new due time. The card
 returns to Waiting on its new due/reminder day. An eight-second Undo is available.
 
 Bumping changes only this occurrence. Non-stacking recurrences retain one pending
-card until completion/cancellation; stacking keeps its source calendar, even if
+card through the deferred due day unless completed or canceled. Stacking keeps its source calendar, even if
 another occurrence has the same due day. Occurrence identities, reserved schedule
 slots, source patterns, and history stay intact. Apply
 `supabase/migrations/20261108174108_bump_card.sql` before deploying the bump UI.

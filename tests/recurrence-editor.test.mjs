@@ -225,11 +225,11 @@ test('recurrence stacking help explains completion intervals and calendar schedu
     streams, onClose() {}, onRecurrenceUpdated() {},
   }, { '@/lib/supabase/client': { createClient: () => ({}) }, sonner: notices });
   let tree = ui.render();
-  assert.match(text(field(tree, 'recurrence-stack-help')), /full interval after completion or cancellation/);
-  assert.match(text(tree), /Later repeats count from completion/);
+  assert.match(text(field(tree, 'recurrence-stack-help')), /unfinished card moves to Canceled/);
+  assert.match(text(tree), /one pending card on schedule/);
   nodes(tree, node => node.type === 'input' && node.props['aria-describedby'] === 'recurrence-stack-help')[0]
     .props.onChange({ target: { checked: true } });
   tree = ui.render();
   assert.match(text(field(tree, 'recurrence-stack-help')), /Keep the calendar schedule/);
-  assert.doesNotMatch(text(tree), /Later repeats count from completion/);
+  assert.doesNotMatch(text(tree), /unfinished card moves to Canceled/);
 });

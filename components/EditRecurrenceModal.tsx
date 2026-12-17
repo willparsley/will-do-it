@@ -1,5 +1,6 @@
 'use client';
 
+import { recurrenceHelp } from '@/lib/recurrence-help';
 import { AppSelect } from '@/components/AppSelect';
 
 import { useEffect, useState } from 'react';
@@ -176,7 +177,7 @@ export function RecurrenceForm({ source, streams, onClose, onRecurrenceUpdated }
                     </label>
                   ))}
                 </div>
-                {weekdays.length === 0 && <p className="mt-1 text-xs text-ink-muted">With no days selected, repeats on the weekday this recurrence was created.</p>}
+                {weekdays.length === 0 && <p className="mt-1 text-xs text-ink-muted">Select weekdays to keep a fixed schedule. Leave all days unchecked to count weeks from completion or cancellation.</p>}
               </fieldset>
             )}
             {frequency === 'monthly' && (
@@ -196,8 +197,7 @@ export function RecurrenceForm({ source, streams, onClose, onRecurrenceUpdated }
             <label className="flex items-center gap-2 text-sm text-ink-soft">
               <input type="checkbox" aria-describedby="recurrence-stack-help" checked={stackMissed} onChange={e => setStackMissed(e.target.checked)} />Stack missed occurrences
             </label>
-            <p id="recurrence-stack-help" className="text-xs text-ink-muted">{stackMissed ? 'Keep the calendar schedule. Each missed occurrence stays as a separate card.' : 'Keep one pending card. The next repeat waits the full interval after completion or cancellation.'}</p>
-            {!stackMissed && (frequency === 'weekly' || frequency === 'monthly') && <p className="text-xs text-ink-muted">Weekday and day-of-month changes reschedule the pending card. Later repeats count from completion.</p>}
+            <p id="recurrence-stack-help" className="text-xs text-ink-muted">{recurrenceHelp(stackMissed, frequency, weekdays)}</p>
             <p className="text-xs text-ink-muted">Turn off stacking after completing or canceling any extra pending occurrences. Changing patterns reschedules existing pending cards in order.</p>
             <div>
               <label htmlFor="recurrence-end-date" className="field-label">End date (optional)</label>

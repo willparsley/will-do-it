@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { loadTypeScript } from './helpers/load-typescript.mjs';
 import { driver, nodes, button } from './helpers/react-driver.mjs';
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -28,7 +29,7 @@ async function workspace() {
   const ui = driver('app/page.tsx', 'default', {}, {
     '@/lib/supabase/client': { createClient: () => supabase },
     '@/components/useStreamOrder': { useStreamOrder: (_user, streams) => ({ streams, disabled: false, move() {} }) },
-    '@/lib/workspace-refresh': { watchWorkspaceRefresh: callback => { refresh = callback; return () => {}; } },
+    '@/lib/workspace-refresh': { ...loadTypeScript('lib/workspace-refresh.ts'), watchWorkspaceRefresh: callback => { refresh = callback; return () => {}; } },
     sonner: { toast: { error() {}, success() {} } },
     '@dnd-kit/core': { DragOverlay() {}, KeyboardSensor: class { static activators = []; } },
   });
@@ -77,4 +78,14 @@ test('a delayed background read cannot overwrite optimistic completion; drags de
   drag.props.onDragCancel();
   await ws.refresh();
   assert.equal(ws.calls.length, reads + 1);
+});
+
+test('a workspace left open overnight processes the new day exactly once', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-19T15:00:00Z') });
+  const ws = await workspace();
+  ws.calls.length = 0;
+  t.mock.timers.tick(86_400_000);
+  await ws.refresh();
+  await ws.refresh();
+  assert.deepEqual(ws.calls, ['streams', 'generate_recurring_instances', 'promote_due_cards', 'streams']);
 });

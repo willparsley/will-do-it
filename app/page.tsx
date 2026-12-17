@@ -42,7 +42,7 @@ import { errorMessage } from '@/lib/errors';
 import { useStreamOrder } from '@/components/useStreamOrder';
 import { StreamOrdering, SortableStreamRow } from '@/components/StreamOrdering';
 import { clearOfflineWorkspace, OFFLINE_ACCOUNT_KEY, saveOfflineWorkspace } from '@/lib/offline-workspace';
-import { watchWorkspaceRefresh } from '@/lib/workspace-refresh';
+import { hasNewRecurrenceDay, watchWorkspaceRefresh } from '@/lib/workspace-refresh';
 
 const supabase = createClient();
 
@@ -76,6 +76,7 @@ export default function WillDoIt() {
   const statusDragEnabled = !mobileViewport && layout === 'status';
   const loadSequence = useRef(0);
   const accountActive = useRef(true);
+  const lastGeneration = useRef<Date | null>(null);
   const loadsInFlight = useRef(0);
   const mutationsInFlight = useRef(0);
   const dragging = useRef(false);
@@ -128,12 +129,14 @@ export default function WillDoIt() {
         loadedStreams = loadedStreams.map(s => legacyIds.includes(s.id) ? { ...s, state: 'in_progress' } : s);
       }
       if (processTasks) {
+        const started = new Date();
         const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
         const { error: recurrenceError } = await supabase.rpc('generate_recurring_instances', { p_timezone: timezone });
         if (sequence !== loadSequence.current) return;
         if (recurrenceError) toast.error(errorMessage(recurrenceError, 'Could not refresh recurring tasks'));
         const { error: promotionError } = await supabase.rpc('promote_due_cards', { p_timezone: timezone });
         if (sequence !== loadSequence.current) return;
+        if (!recurrenceError && !promotionError) lastGeneration.current = started;
         if (promotionError) toast.error(errorMessage(promotionError, 'Could not refresh reminders'));
       }
 
@@ -241,10 +244,10 @@ export default function WillDoIt() {
 
   useEffect(() => {
     if (!user) return;
-    // Background reconciliation only reads: it must not re-promote a just-undone
-    // card or run recurrence writes every minute.
-    return watchWorkspaceRefresh(() => loadData(user.id, false, true));
-  }, [user, loadData]);
+    // Same-day wake events stay read-only so they don't invalidate Undo.
+    return watchWorkspaceRefresh(() => loadData(user.id,
+      hasNewRecurrenceDay(lastGeneration.current, recurrenceSources), true));
+  }, [user, loadData, recurrenceSources]);
 
   useEffect(() => {
     if (!user) return;
