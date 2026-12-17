@@ -1,5 +1,6 @@
 'use client';
 
+import { recurrenceHelp } from '@/lib/recurrence-help';
 import { CardFormDialog, CardFormCancel, cardFields, cardFormStyles as styles } from './CardForm';
 import { AppSelect } from '@/components/AppSelect';
 
@@ -140,9 +141,8 @@ export function AddCardModal({ cards = [], streams, onClose, onCardCreated, defa
                   </div>}
                   <div>
                     <label className={styles.check}><input type="checkbox" checked={stackMissed} onChange={e => setStackMissed(e.target.checked)} aria-describedby="card-stack-help" />Keep missed occurrences</label>
-                    <p id="card-stack-help" className={styles.help}>{stackMissed ? 'Keep the calendar schedule. Each missed occurrence stays as a separate card.' : 'Keep one pending card. The next repeat waits the full interval after completion or cancellation.'}</p>
+                    <p id="card-stack-help" className={styles.help}>{recurrenceHelp(stackMissed, frequency, weekdays)}</p>
                   </div>
-                  {!stackMissed && (frequency === 'weekly' || frequency === 'monthly') && <p className={styles.help}>Weekday and day-of-month choices set the first date. Later repeats count from completion.</p>}
                   <p className={styles.help}>Choose a frequency to enable recurrence. Close Repeat to make this a one-off card. Without a due date, the first occurrence starts on the next matching day, including today. Notes apply to this first card. You can change the schedule or set an end date after creation.</p>
                 </>}
               </div>

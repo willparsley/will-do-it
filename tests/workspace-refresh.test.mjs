@@ -75,3 +75,27 @@ test('cleanup prevents a pending timer or an in-flight refresh from scheduling m
   ui.stop(); release(); await flush(); await ui.tick(120_000);
   assert.equal(reads, 1);
 });
+
+test('overnight refresh follows each active source timezone and ignores same-day wakes', () => {
+  const { hasNewRecurrenceDay } = loadTypeScript('lib/workspace-refresh.ts');
+  const before = new Date('2026-12-20T04:59:00Z');
+  const after = new Date('2026-12-20T05:00:00Z');
+  const east = { recurrence_timezone: 'America/New_York' };
+  const west = { recurrence_timezone: 'America/Los_Angeles' };
+  assert.equal(hasNewRecurrenceDay(before, [west, east], after), true);
+  assert.equal(hasNewRecurrenceDay(before, [west, { ...east, stopped_at: '2026-12-18' }], after), false);
+  assert.equal(hasNewRecurrenceDay(after, [west, east], after), false);
+});
+
+test('promotion checks either date in the source timezone and only backlog statuses', () => {
+  const { hasDueBacklog } = loadTypeScript('lib/workspace-refresh.ts');
+  const now = new Date('2026-12-20T05:01:00Z');
+  const card = { status: 'backlog', recurrence_timezone: 'America/New_York', due_at: '2026-12-20T22:00:00Z' };
+  assert.equal(hasDueBacklog([card], now), true);
+  assert.equal(hasDueBacklog([{ ...card, recurrence_timezone: 'America/Los_Angeles' }], now), false);
+  assert.equal(hasDueBacklog([{ ...card, status: 'priority_backlog', due_at: '2027-01-01T05:00:00Z', remind_at: card.due_at }], now), true);
+  assert.equal(hasDueBacklog([{ status: 'backlog' }], now), false);
+  for (const status of ['waiting','research','in_progress','complete','canceled']) {
+    assert.equal(hasDueBacklog([{ ...card, status }], now), false);
+  }
+});

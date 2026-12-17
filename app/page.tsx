@@ -42,9 +42,10 @@ import { errorMessage } from '@/lib/errors';
 import { useStreamOrder } from '@/components/useStreamOrder';
 import { StreamOrdering, SortableStreamRow } from '@/components/StreamOrdering';
 import { clearOfflineWorkspace, OFFLINE_ACCOUNT_KEY, saveOfflineWorkspace } from '@/lib/offline-workspace';
-import { watchWorkspaceRefresh } from '@/lib/workspace-refresh';
+import { hasDueBacklog, hasNewRecurrenceDay, watchWorkspaceRefresh } from '@/lib/workspace-refresh';
 
 const supabase = createClient();
+const UNDO_DURATION = 8000;
 
 const VIEWS = [
   { id: 'activated', label: 'Active' },
@@ -76,6 +77,8 @@ export default function WillDoIt() {
   const statusDragEnabled = !mobileViewport && layout === 'status';
   const loadSequence = useRef(0);
   const accountActive = useRef(true);
+  const deferBackgroundTasksUntil = useRef(0);
+  const lastGeneration = useRef<Date | null>(null);
   const loadsInFlight = useRef(0);
   const mutationsInFlight = useRef(0);
   const dragging = useRef(false);
@@ -127,18 +130,23 @@ export default function WillDoIt() {
         if (error) throw error;
         loadedStreams = loadedStreams.map(s => legacyIds.includes(s.id) ? { ...s, state: 'in_progress' } : s);
       }
-      if (processTasks) {
+      const canProcess = !background || Date.now() >= deferBackgroundTasksUntil.current;
+      if (background && (mutationsInFlight.current > 0 || dragging.current)) return;
+      if (processTasks && canProcess) {
+        const started = new Date();
         const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
         const { error: recurrenceError } = await supabase.rpc('generate_recurring_instances', { p_timezone: timezone });
         if (sequence !== loadSequence.current) return;
         if (recurrenceError) toast.error(errorMessage(recurrenceError, 'Could not refresh recurring tasks'));
         const { error: promotionError } = await supabase.rpc('promote_due_cards', { p_timezone: timezone });
         if (sequence !== loadSequence.current) return;
+        if (!recurrenceError && !promotionError) lastGeneration.current = started;
         if (promotionError) toast.error(errorMessage(promotionError, 'Could not refresh reminders'));
       }
 
+      const readCards = () => supabase.from('cards').select('*').eq('user_id', userId);
       const [cardResult, sourceResult] = await Promise.all([
-        supabase.from('cards').select('*').eq('user_id', userId),
+        readCards(),
         supabase.from('recurrence_sources').select('*').eq('user_id', userId),
       ]);
       if (cardResult.error) throw cardResult.error;
@@ -146,10 +154,25 @@ export default function WillDoIt() {
       if (sequence !== loadSequence.current) return;
       const sources = (sourceResult.data || []) as RecurrenceSource[];
       if (background && (mutationsInFlight.current > 0 || dragging.current)) return;
+      let loadedCards = hydrateRecurringCards((cardResult.data || []) as Card[], sources);
+      // A due date or reminder may have arrived without a recurrence day change.
+      // Check the fresh rows so changes from another device appear on this wake.
+      if (background && canProcess && !processTasks && hasDueBacklog(loadedCards)) {
+        const { error } = await supabase.rpc('promote_due_cards', {
+          p_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        });
+        if (sequence !== loadSequence.current || mutationsInFlight.current || dragging.current) return;
+        // Another tab may have won the race even when this RPC moved zero rows.
+        if (!error) {
+          const refreshed = await readCards();
+          if (refreshed.error) throw refreshed.error;
+          if (sequence !== loadSequence.current || mutationsInFlight.current || dragging.current) return;
+          loadedCards = hydrateRecurringCards((refreshed.data || []) as Card[], sources);
+        }
+      }
       setLoadFailed(false);
       setRecurrenceSources(sources);
       setStreams(loadedStreams);
-      const loadedCards = hydrateRecurringCards((cardResult.data || []) as Card[], sources);
       setCards(loadedCards);
       setOfflineSaveFailed(!saveOfflineWorkspace(userId, loadedStreams, loadedCards));
     } catch (error) {
@@ -241,10 +264,10 @@ export default function WillDoIt() {
 
   useEffect(() => {
     if (!user) return;
-    // Background reconciliation only reads: it must not re-promote a just-undone
-    // card or run recurrence writes every minute.
-    return watchWorkspaceRefresh(() => loadData(user.id, false, true));
-  }, [user, loadData]);
+    // Only regenerate on a new source day. Every wake checks for due backlog cards.
+    return watchWorkspaceRefresh(() => loadData(user.id,
+      hasNewRecurrenceDay(lastGeneration.current, recurrenceSources), true));
+  }, [user, loadData, recurrenceSources]);
 
   useEffect(() => {
     if (!user) return;
@@ -378,9 +401,10 @@ export default function WillDoIt() {
 
   const showUndoToast = (message: string, undoId: string) => {
     if (!accountActive.current) return;
+    deferBackgroundTasksUntil.current = Date.now() + UNDO_DURATION;
     let undoing = false;
     const toastId = toast.success(message, {
-      duration: 8000,
+      duration: UNDO_DURATION,
       action: {
         label: 'Undo',
         onClick: async () => {
@@ -395,7 +419,8 @@ export default function WillDoIt() {
             const { error } = await supabase.rpc('undo_card_action', { p_undo_id: undoId });
             if (!accountActive.current) return;
             if (error) throw error;
-            // Preserve the restored status until the next normal refresh.
+            // Don't immediately undo the restored status on a focus event.
+            deferBackgroundTasksUntil.current = Date.now() + UNDO_DURATION;
             await loadData(user.id, false);
             toast.success('Undone', { id: pendingId });
           } catch (error) {
