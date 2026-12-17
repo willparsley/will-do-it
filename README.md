@@ -117,7 +117,12 @@ start on the next matching day, including today. Explicit initial due dates are
 preserved. Existing undated pending occurrences are scheduled from source creation.
 Both recurring and ordinary backlog cards promote to Waiting when either their
 due day or reminder day is today or earlier. Processing runs on load/refresh and
-after card creation, edits, and drag/status changes. Future and undated cards stay
+after card creation, edits, and drag/status changes. Visible online workspaces
+also check freshly loaded cards on focus, reconnect, page restore and each minute.
+When a backlog card qualifies, the database checks the current status and dates
+and the workspace rereads the saved cards before rendering. Background processing
+pauses for the eight-second Undo window and for eight seconds after restoring a card.
+Future and undated cards stay
 put, as do cards outside Backlog and Priority Backlog. Promotion is day-based,
 not scheduled to an exact clock time. Reopening an old non-stacking occurrence is
 blocked while another is pending.

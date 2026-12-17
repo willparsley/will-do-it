@@ -28,6 +28,10 @@ async function fixture(page) {
         if (state.fail) return route.fulfill({ status: 400, json: { message: 'Temporarily unavailable' } });
       }
       if (/generate_recurring_instances|promote_due_cards/.test(url.pathname)) ++state.processing;
+      if (url.pathname.endsWith('/promote_due_cards') && state.promote) {
+        state.cards = state.cards.map(card => ({ ...card, status: 'waiting' }));
+        return route.fulfill({ json: 1 });
+      }
       const data = url.pathname.endsWith('/user') ? user : url.pathname.endsWith('/streams') ? streams : url.pathname.endsWith('/cards') ? state.cards : url.pathname.endsWith('/get_stream_order') ? { ordered_ids: null, revision: 0 } : url.pathname.includes('/rpc/') ? 0 : [];
       return route.fulfill({ json: data });
     }
@@ -220,4 +224,17 @@ for (const theme of ['light', 'dark']) test(`Account label and geometry stay unc
   expect(await account.boundingBox()).toEqual(before);
   await account.click();
   await expect(page.getByText(user.email, { exact: true })).toBeVisible();
+});
+
+test('a due recurring backlog card appears in Active on focus without a reload', async ({ page }) => {
+  const state = await fixture(page);
+  await page.goto('http://app.test');
+  await expect(card(page)).toBeVisible();
+  state.cards = [{ ...state.cards[0], title: 'Due recurring task', status: 'backlog',
+    is_recurring: true, recurrence_source_id: 'source', due_at: '2020-01-01T00:00:00Z' }];
+  state.promote = true;
+  await wake(page);
+  await expect(card(page)).toContainText('Due recurring task');
+  expect(state.processing).toBe(3);
+  expect(await page.evaluate(() => performance.getEntriesByType('navigation')[0].type)).toBe('navigate');
 });
