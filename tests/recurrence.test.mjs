@@ -1343,6 +1343,157 @@ for (const reason of ['bump','end','stopped','elapsed','before next weekday']) t
   assert.deepEqual(await cardSnapshot(), before);
 });
 
+const createWithMode = async ({ mode, frequency, interval = 1, stack = false, weekdays = null, pin = null, due = null }) => {
+  await db.exec('set role authenticated');
+  return (await query(`select row_to_json(public.create_recurring_card_with_prerequisite(
+    'Maintenance',$1,'backlog',$2,null,$3,$4,$5,$6,$7,'America/New_York','First only',null,$8)) as card`,
+    [stream,due,frequency,interval,weekdays,pin,stack,mode]))[0].card;
+};
+
+for (const [frequency, interval] of [['daily',1],['weekly',2],['monthly',4],['every_n_days',3]]) {
+  for (const status of ['complete','canceled']) test(`${frequency} completion mode waits through overdue dates and uses ${status} day with Undo`, async () => {
+    const card = await createWithMode({ mode:'completion', frequency, interval, weekdays:[0], pin:1, due:'2025-01-01T05:00Z' });
+    const [settings] = await query('select * from recurrence_sources');
+    assert.equal(settings.repeat_mode,'completion');
+    assert.equal(settings.weekdays,null);
+    assert.equal(settings.month_day,null);
+    assert.equal(settings.stack_missed,false);
+    assert.equal(card.notes,'First only');
+    const before = await cardSnapshot();
+    assert.equal(await generate('Asia/Tokyo'),0);
+    assert.deepEqual(await cardSnapshot(),before);
+    const result = await quickAction(card.id,card.status,{status});
+    const [next] = await query(`select scheduled_date::text as day, notes, status from cards where id<>$1`,[card.id]);
+    const [{expected}] = await query(`select ((now() at time zone 'America/New_York')::date +
+      make_interval(months=>$1,days=>$2))::date::text as expected`,
+    [frequency==='monthly'?interval:0,frequency==='monthly'?0:interval*(frequency==='weekly'?7:1)]);
+    assert.deepEqual(next,{day:expected,notes:null,status:'backlog'});
+    assert.equal(await generate(),0);
+    await undoAction(result.undo_id);
+    assert.deepEqual(await cardSnapshot(),before);
+    assert.equal(await generate(),0);
+  });
+}
+
+for (const stack of [true,false]) test(`calendar every three days keeps its phase on late completion and catches up (stack=${stack})`,async()=>{
+  const [{today,first}] = await query(`select d::text today, ((d-9)::timestamp at time zone 'America/New_York') as first
+    from (select (now() at time zone 'America/New_York')::date d) t`);
+  const card=await createWithMode({mode:'calendar',frequency:'every_n_days',interval:3,stack,due:first});
+  await saveCard(card.id,card.status,{status:'complete'});
+  await query("update cards set completed_at=due_at+interval '1 day'");
+  await query("update recurrence_sources set last_completed_at=(select completed_at from cards)");
+  assert.equal(await generate(),stack?4:3);
+  assert.equal(await generate(),0);
+  const all = await instances();
+  assert.equal(all[3].day,today);
+  assert.deepEqual(all.map(c=>c.status),stack?['complete','waiting','waiting','waiting','backlog']:['complete','canceled','canceled','waiting']);
+});
+
+test('calendar every N days retains the original phase after a manual deferral', async()=>{
+  const card=await createWithMode({mode:'calendar',frequency:'every_n_days',interval:3,
+    due:(await query("select now()-interval '9 days' as day"))[0].day});
+  await query("update cards set due_at=due_at+interval '5 days' where id=$1",[card.id]);
+  assert.equal(await generate(),2);
+  const all=await instances();
+  assert.deepEqual(all.map(c=>c.status),['canceled','canceled','waiting']);
+  assert.equal((await query("select scheduled_date=(now() at time zone 'America/New_York')::date as today from cards where status='waiting'"))[0].today,true);
+});
+
+test('mode changes recalculate the four-month interval, preserve wall time and history, then restore the first-of-month schedule', async()=>{
+  await fixture({frequency:'monthly',interval:4,monthDay:1});
+  await query(`update recurrence_sources set created_at='2026-11-08T17:00Z', recurrence_timezone='America/New_York',
+    generated_through='2027-03-01', last_completed_at='2026-12-08T23:00Z'`);
+  await query("update cards set completed_at='2026-12-08T23:00Z',due_at='2026-12-08T05:00Z'");
+  await query(`insert into cards(user_id,stream_id,title,status,is_recurring,recurrence_source_id,due_at,remind_at,notes)
+    values ($1,$2,'Custom title','backlog',true,$3,'2027-03-01T14:00Z','2027-02-28T13:00Z','keep')`,[user,stream,source]);
+  const [history]=await query('select * from cards where id=$1',[original]);
+  const old=await recurrenceSettings();
+  const edited=await editRecurrence({repeat_mode:'completion'});
+  assert.equal(edited.month_day,null);
+  assert.equal(edited.repeat_mode,'completion');
+  assert.equal(edited.schedule_revision,old.schedule_revision+1);
+  await assert.rejects(editRecurrence({repeat_mode:'calendar',month_day:1},old),/changed elsewhere/);
+  const [pending]=await instances();
+  assert.equal(pending.due_at.toISOString(),'2027-04-08T13:00:00.000Z');
+  assert.equal(pending.remind_at.toISOString(),'2027-04-07T12:00:00.000Z');
+  assert.equal(pending.title,'Custom title');
+  assert.equal(pending.notes,'keep');
+  assert.equal(pending.day,'2027-03-01');
+  await editRecurrence({repeat_mode:'calendar',month_day:1});
+  assert.equal((await instances())[0].due_at.toISOString(),'2027-03-01T14:00:00.000Z');
+  assert.deepEqual((await query('select * from cards where id=$1',[original]))[0],history);
+});
+
+test('switching a first occurrence to completion keeps its first due date and rejects stacking and invalid modes',async()=>{
+  await fixture({active:true,frequency:'weekly',weekdays:[0]});
+  const [initial]=await cardSnapshot();
+  await editRecurrence({repeat_mode:'completion'});
+  assert.equal((await cardSnapshot())[0].due_at,initial.due_at);
+  await assert.rejects(editRecurrence({stack_missed:true}),/cannot stack/);
+  await assert.rejects(editRecurrence({repeat_mode:'other'}),/Invalid repeat mode/);
+  await assert.rejects(editRecurrence({repeat_mode:'calendar',weekdays:[]}),/weekday/);
+  await assert.rejects(createWithMode({mode:'completion',frequency:'daily',stack:true}),/Invalid repeat mode/);
+  await assert.rejects(createWithMode({mode:'calendar',frequency:'weekly'}),/weekday/);
+  await assert.rejects(createWithMode({mode:'calendar',frequency:'monthly'}),/day of the month/);
+  assert.equal((await query('select * from recurrence_sources')).length,1);
+});
+
+test('a first card bumped before switching to Last completion keeps its dates and notes', async()=>{
+  await fixture({active:true,frequency:'monthly',monthDay:1});
+  await query(`update cards set scheduled_date=current_date, due_at=now()+interval '10 days',
+    remind_at=now()+interval '8 days', notes='keep' where id=$1`,[original]);
+  const [before]=await cardSnapshot();
+  await editRecurrence({repeat_mode:'completion',base_title:'New name'});
+  const [after]=await cardSnapshot();
+  assert.deepEqual(after,{...before,title:'New name'});
+});
+
+test('calendar to completion refuses extra pending siblings and honors the latest cancellation',async()=>{
+  await fixture({stack:true,daysAgo:3});
+  await generate();
+  await assert.rejects(editRecurrence({repeat_mode:'completion',stack_missed:false}),/extra pending/);
+  await query("update cards set status='canceled' where status='waiting'");
+  await editRecurrence({frequency:'weekly',interval:3,repeat_mode:'completion',stack_missed:false});
+  const [{correct}]=await query(`select scheduled_date=(now() at time zone 'America/New_York')::date+21 as correct
+    from cards where status='backlog'`);
+  assert.equal(correct,true);
+  assert.equal(await generate(),0);
+});
+
+test('completion mode observes end dates, source ownership and stopped state',async()=>{
+  await fixture({frequency:'weekly',weekdays:[4],interval:2});
+  await editRecurrence({repeat_mode:'completion',end_date:'2020-01-01'});
+  assert.equal(await generate(),0);
+  assert.equal((await closingSources()).length,0);
+  await editRecurrence({enabled:false,end_date:null});
+  assert.equal(await generate(),0);
+  await editRecurrence({enabled:true});
+  await query("select set_config('request.jwt.claim.sub',$1,false)",[other]);
+  assert.equal(await generate(),0);
+  await assert.rejects(createWithMode({mode:'completion',frequency:'weekly'}),/active stream/);
+  await query("select set_config('request.jwt.claim.sub',$1,false)",[user]);
+  assert.equal(await generate(),1);
+});
+
+for (const mode of ['calendar','completion']) test(`Friday start and a late finish use a 30-day ${mode} interval without pinning Fridays`,async()=>{
+  const card=await createWithMode({mode,frequency:'every_n_days',interval:30,due:'2026-12-18T05:00:00Z'});
+  assert.equal(card.scheduled_date,'2026-12-18');
+  await saveCard(card.id,card.status,{status:'complete'});
+  await query("update cards set completed_at='2026-12-20T17:00Z'");
+  await query("update recurrence_sources set last_completed_at='2026-12-20T17:00Z',end_date='2027-01-20T05:00Z'");
+  assert.equal(await generate(),1);
+  assert.equal((await instances())[1].day,mode==='calendar'?'2027-01-17':'2027-01-19');
+  assert.equal(await generate(),0);
+});
+
+test('an unpinned three-month repeat starts today without a first due date', async()=>{
+  const card=await createWithMode({mode:'completion',frequency:'monthly',interval:3});
+  assert.equal(card.scheduled_date,(await query("select (now() at time zone 'America/New_York')::date::text as day"))[0].day);
+  await quickAction(card.id,card.status,{status:'complete'});
+  const [{day}]=await query("select ((now() at time zone 'America/New_York')::date+interval '3 months')::date::text as day");
+  assert.equal((await instances())[1].day,day);
+});
+
 for (const override of [false,true]) test(`migration repairs Monday drift once and protects manual overrides (override=${override})`, async () => {
   await fixture({ frequency:'weekly', weekdays:[0] });
   await query(`update recurrence_sources set created_at='2026-12-01', recurrence_timezone='America/New_York',

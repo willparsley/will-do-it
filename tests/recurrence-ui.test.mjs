@@ -366,3 +366,109 @@ test('opening and closing Repeat creates an ordinary card', async () => {
   await nodes(tree,n=>n.type==='form')[0].props.onSubmit({preventDefault(){}});
   assert.equal(inserted.is_recurring,false);
 });
+
+for (const frequency of ['daily','every_n_days','weekly','monthly']) {
+  test(`creation sets the ${frequency} default and allows the other mode`,async()=>{
+    let saved;
+    const supabase={auth:{async getUser(){return {data:{user}};}},rpc(name,args){saved=args;return {async single(){return {data:base};}};}};
+    const ui=driver('components/AddCardModal.tsx','AddCardModal',{streams,onClose(){},onCardCreated(){}},
+      {'@/lib/supabase/client':{createClient:()=>supabase},sonner:notifications().module});
+    let tree=ui.render();
+    const field=id=>nodes(tree,n=>n.props?.id===id)[0];
+    nodes(tree,n=>n.type==='input' && n.props.type==='text')[0].props.onChange({target:{value:'Test schedule'}});
+    nodes(tree,n=>n.type==='summary' && text(n).includes('Repeat'))[0].props.onClick({preventDefault(){}});
+    tree=ui.render();
+    field('card-frequency').props.onValueChange(frequency);
+    tree=ui.render();
+    assert.equal(field('card-repeat-mode').props.value,frequency==='every_n_days'?'completion':'calendar');
+    const mode=frequency==='every_n_days'?'calendar':'completion';
+    field('card-repeat-mode').props.onValueChange(mode);
+    tree=ui.render();
+    assert.equal(nodes(tree,n=>n.props?.['aria-label']==='Monday').length,0);
+    assert.equal(field('card-month-day'),undefined);
+    assert.equal(nodes(tree,n=>n.props?.['aria-describedby']==='card-stack-help')[0].props.disabled,mode==='completion');
+    await nodes(tree,n=>n.type==='form')[0].props.onSubmit({preventDefault(){}});
+    assert.equal(saved.p_repeat_mode,mode);
+    assert.equal(saved.p_stack_missed,false);
+    assert.equal(saved.p_weekdays,null);
+    assert.equal(saved.p_month_day,null);
+  });
+}
+
+function repeatDraft() {
+  const calls = [];
+  const supabase = {
+    auth: { async getUser() { return { data: { user } }; } },
+    rpc(name, args) { calls.push(args); return { async single() { return { data: base }; } }; },
+  };
+  const ui = driver('components/AddCardModal.tsx', 'AddCardModal', { streams, onClose() {}, onCardCreated() {} },
+    { '@/lib/supabase/client': { createClient: () => supabase }, sonner: notifications().module });
+  const field = id => nodes(ui.render(), node => node.props?.id === id)[0].props;
+  field('card-title').onChange({ target: { value: 'Maintenance' } });
+  nodes(ui.render(), n => n.type === 'summary' && text(n).includes('Repeat'))[0].props.onClick({ preventDefault() {} });
+  return {
+    ui, field,
+    interval: value => field('card-interval').onChange({ target: { value: String(value) } }),
+    async save() {
+      await nodes(ui.render(), n => n.type === 'form')[0].props.onSubmit({ preventDefault() {} });
+      return calls[0];
+    },
+  };
+}
+
+test('three months defaults to completion without requiring a date or selecting a monthly day', async () => {
+  const { field, interval, save, ui } = repeatDraft();
+  field('card-frequency').onValueChange('monthly');
+  assert.equal(field('card-repeat-mode').value, 'calendar');
+  interval(3);
+  assert.equal(field('card-repeat-mode').value, 'completion');
+  assert.match(text(ui.render()), /Starts today by default.*3 months after/);
+  const request = await save();
+  assert.equal(request.p_due_at, null);
+  assert.equal(request.p_repeat_mode, 'completion');
+  assert.equal(request.p_interval, 3);
+  assert.equal(request.p_month_day, null);
+  assert.equal(request.p_stack_missed, false);
+});
+
+test('explicit month day, stacking and mode choices take precedence over interval defaults', () => {
+  for (const choice of ['pin', 'stack', 'mode']) {
+    const { field, interval, ui } = repeatDraft();
+    field('card-frequency').onValueChange('monthly');
+    if (choice === 'pin') field('card-month-day').onValueChange('15');
+    if (choice === 'stack') nodes(ui.render(), n => n.props?.['aria-describedby'] === 'card-stack-help')[0].props.onChange({ target: { checked: true } });
+    if (choice === 'mode') {
+      interval(3);
+      field('card-repeat-mode').onValueChange('calendar');
+    }
+    interval(4);
+    assert.equal(field('card-repeat-mode').value, 'calendar');
+    assert.equal(field('card-month-day').value, choice === 'pin' ? '15' : '1');
+  }
+});
+
+test('a Friday start leaves a 30-day repeat independent of the weekday', async () => {
+  const { field, interval, save, ui } = repeatDraft();
+  field('card-frequency').onValueChange('every_n_days');
+  interval(30);
+  const friday = '2026-12-18T00:00';
+  field('card-due').onChange(friday);
+  assert.match(text(ui.render()), /30 days after you complete or cancel/);
+  assert.equal(field('card-due').label, 'First due date');
+  const request = await save();
+  assert.equal(request.p_due_at, new Date(friday).toISOString());
+  assert.equal(request.p_weekdays, null);
+  assert.equal(request.p_frequency, 'every_n_days');
+  assert.equal(request.p_interval, 30);
+  assert.equal(request.p_repeat_mode, 'completion');
+});
+
+test('choosing Thursday schedules a weekly calendar repeat with no manual first date', async () => {
+  const { field, save, ui } = repeatDraft();
+  field('card-frequency').onValueChange('weekly');
+  nodes(ui.render(), n => n.props?.['aria-label'] === 'Thursday')[0].props.onChange({target: {checked: true}});
+  const request = await save();
+  assert.equal(request.p_repeat_mode, 'calendar');
+  assert.deepEqual(request.p_weekdays, [4]);
+  assert.equal(request.p_due_at, null);
+});

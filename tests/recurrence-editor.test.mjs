@@ -90,7 +90,7 @@ test('recurrence form loads source settings and submits exact source version and
   assert.equal(calls[0].args.p_timezone,'America/New_York');
   assert.deepEqual(calls[0].args.p_changes,{
     base_title:'Updated bill',stream_id:'target',frequency:'monthly',interval:1,
-    weekdays:null,month_day:5,stack_missed:false,end_date:'2026-11-01',enabled:true,
+    weekdays:null,month_day:5,stack_missed:false,repeat_mode:'calendar',end_date:'2026-11-01',enabled:true,
   });
   assert.equal(updated.month_day,5);assert.equal(closed,true);
 });
@@ -232,4 +232,37 @@ test('recurrence stacking help explains completion intervals and calendar schedu
   tree = ui.render();
   assert.match(text(field(tree, 'recurrence-stack-help')), /Keep the calendar schedule/);
   assert.doesNotMatch(text(tree), /unfinished card moves to Canceled/);
+});
+
+test('switching a monthly schedule to Last completion clears the calendar and disables stacking', async () => {
+  let saved;
+  const ui = driver('components/EditRecurrenceModal.tsx','RecurrenceForm',{
+    source:{...source,stack_missed:true,interval:4}, streams, onClose(){}, onRecurrenceUpdated(){},
+  },{'@/lib/supabase/client':{createClient:()=>({rpc(_name,args){saved=args.p_changes;return {async single(){return {data:source};}};}})},sonner:notices});
+  let tree=ui.render();
+  const stack = () => nodes(tree,n=>n.props?.['aria-describedby']==='recurrence-stack-help')[0];
+  assert.equal(field(tree,'recurrence-repeat-mode').props.value,'calendar');
+  field(tree,'recurrence-repeat-mode').props.onValueChange('completion');
+  tree=ui.render();
+  assert.equal(field(tree,'recurrence-month-day'),undefined);
+  assert.equal(stack().props.checked,false);
+  assert.equal(stack().props.disabled,true);
+  assert.match(text(tree),/even when overdue/);
+  await submit(tree);
+  assert.equal(saved.repeat_mode,'completion');
+  assert.equal(saved.interval,4);
+  assert.equal(saved.stack_missed,false);
+  assert.equal(saved.month_day,null);
+  assert.equal(saved.weekdays,null);
+});
+
+for (const [frequency, settings, expected] of [
+  ['weekly',{weekdays:[]},'completion'],['monthly',{month_day:null},'completion'],
+  ['every_n_days',{stack_missed:true},'calendar'],['daily',{repeat_mode:'completion'},'completion'],
+  ['every_n_days',{repeat_mode:'calendar'},'calendar'],
+]) test(`editor loads ${frequency} as ${expected} with ${JSON.stringify(settings)}`,()=>{
+  const ui=driver('components/EditRecurrenceModal.tsx','RecurrenceForm',{
+    source:{...source,frequency,...settings},streams,onClose(){},onRecurrenceUpdated(){},
+  },{'@/lib/supabase/client':{createClient:()=>({})},sonner:notices});
+  assert.equal(field(ui.render(),'recurrence-repeat-mode').props.value,expected);
 });

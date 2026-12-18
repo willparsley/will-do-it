@@ -96,7 +96,10 @@ export interface Card {
   updated_at?: string;
 }
 
+export type RepeatMode = 'calendar' | 'completion';
+
 export interface RecurrenceSource {
+  repeat_mode?: RepeatMode | null;
   id: string;
   user_id: string;
   stream_id: string;

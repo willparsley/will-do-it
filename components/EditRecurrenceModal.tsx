@@ -1,6 +1,7 @@
 'use client';
 
-import { recurrenceHelp } from '@/lib/recurrence-help';
+import type { RepeatMode } from '@/lib/types';
+import { REPEAT_MODES, defaultRepeatMode, savedRepeatMode, recurrenceHelp } from '@/lib/recurrence-help';
 import { AppSelect } from '@/components/AppSelect';
 
 import { useEffect, useState } from 'react';
@@ -83,10 +84,13 @@ export function RecurrenceForm({ source, streams, onClose, onRecurrenceUpdated }
   const [streamId, setStreamId] = useState(source.stream_id);
   const [frequency, setFrequency] = useState(source.frequency || 'daily');
   const [interval, setInterval] = useState<number | ''>(source.interval || 1);
+  const [stackMissed, setStackMissed] = useState(!!source.stack_missed);
+  const [modeChoice, setModeChoice] = useState<RepeatMode | null>(savedRepeatMode(source));
+  const mode = modeChoice ?? defaultRepeatMode(frequency, interval, stackMissed);
+  const calendar = mode === 'calendar';
   const [weekdays, setWeekdays] = useState<number[]>(source.weekdays || []);
   const [monthDay, setMonthDay] = useState(source.month_day || (source.created_at
     ? Number(calendarDay(source.created_at, source.recurrence_timezone || undefined).slice(8)) : 1));
-  const [stackMissed, setStackMissed] = useState(!!source.stack_missed);
   const [endDate, setEndDate] = useState(source.end_date ? calendarDay(source.end_date, source.recurrence_timezone || undefined) : '');
   const [enabled, setEnabled] = useState(!source.stopped_at);
   const [saving, setSaving] = useState(false);
@@ -98,6 +102,10 @@ export function RecurrenceForm({ source, streams, onClose, onRecurrenceUpdated }
   const save = async (event: React.FormEvent) => {
     event.preventDefault();
     if (saving || !title.trim()) return;
+    if (calendar && frequency === 'weekly' && !weekdays.length) {
+      setError('Choose at least one weekday for this recurrence.');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
@@ -108,9 +116,9 @@ export function RecurrenceForm({ source, streams, onClose, onRecurrenceUpdated }
         p_changes: {
           base_title: title.trim(), stream_id: streamId, frequency,
           interval: frequency === 'daily' ? 1 : interval,
-          weekdays: frequency === 'weekly' ? weekdays : null,
-          month_day: frequency === 'monthly' ? monthDay : null,
-          stack_missed: stackMissed, end_date: endDate || null, enabled,
+          weekdays: calendar && frequency === 'weekly' ? weekdays : null,
+          month_day: calendar && frequency === 'monthly' ? monthDay : null,
+          stack_missed: calendar && stackMissed, repeat_mode: mode, end_date: endDate || null, enabled,
         },
       }).single<RecurrenceSource>();
       if (error) throw error;
@@ -155,7 +163,7 @@ export function RecurrenceForm({ source, streams, onClose, onRecurrenceUpdated }
                 id="recurrence-frequency"
                 className="w-full"
                 value={frequency}
-                onValueChange={value => setFrequency(value)}
+                onValueChange={value => { setFrequency(value); setModeChoice(value === source.frequency ? savedRepeatMode(source) : null); }}
                 aria-label="Repeat"
                 disabled={saving}
                 options={[{ value: 'daily', label: 'Daily' }, { value: 'every_n_days', label: 'Every N days' }, { value: 'weekly', label: 'Weekly' }, { value: 'monthly', label: 'Monthly' }]}
@@ -167,7 +175,12 @@ export function RecurrenceForm({ source, streams, onClose, onRecurrenceUpdated }
                 <input id="recurrence-interval" type="number" min={1} step={1} required className="control" value={interval} onChange={e => setInterval(e.target.value === '' ? '' : Number(e.target.value))} />
               </div>
             )}
-            {frequency === 'weekly' && (
+            <div>
+              <label htmlFor="recurrence-repeat-mode" className="field-label">Repeat based on</label>
+              <AppSelect id="recurrence-repeat-mode" value={mode} onValueChange={value => { setModeChoice(value as RepeatMode); if (value === 'completion') setStackMissed(false); }}
+                aria-label="Repeat based on" disabled={saving} options={REPEAT_MODES} />
+            </div>
+            {calendar && frequency === 'weekly' && (
               <fieldset>
                 <legend className="field-label">On weekdays</legend>
                 <div className="flex flex-wrap gap-2">
@@ -177,17 +190,17 @@ export function RecurrenceForm({ source, streams, onClose, onRecurrenceUpdated }
                     </label>
                   ))}
                 </div>
-                {weekdays.length === 0 && <p className="mt-1 text-xs text-ink-muted">Select weekdays to keep a fixed schedule. Leave all days unchecked to count weeks from completion or cancellation.</p>}
+                {weekdays.length === 0 && <p className="mt-1 text-xs text-ink-muted">Choose at least one weekday.</p>}
               </fieldset>
             )}
-            {frequency === 'monthly' && (
+            {calendar && frequency === 'monthly' && (
               <div>
                 <label htmlFor="recurrence-month-day" className="field-label">Day of month</label>
                 <AppSelect
                   id="recurrence-month-day"
                   className="w-full"
                   value={String(monthDay)}
-                  onValueChange={value => setMonthDay(Number(value))}
+                  onValueChange={value => { setMonthDay(Number(value)); setModeChoice('calendar'); }}
                   aria-label="Day of month"
                   disabled={saving}
                   options={MONTH_DAY_OPTIONS.map(day => ({ value: String(day), label: monthDayLabel(day) }))}
@@ -195,10 +208,11 @@ export function RecurrenceForm({ source, streams, onClose, onRecurrenceUpdated }
               </div>
             )}
             <label className="flex items-center gap-2 text-sm text-ink-soft">
-              <input type="checkbox" aria-describedby="recurrence-stack-help" checked={stackMissed} onChange={e => setStackMissed(e.target.checked)} />Stack missed occurrences
+              <input type="checkbox" aria-describedby="recurrence-stack-help" disabled={!calendar} checked={calendar && stackMissed} onChange={e => setStackMissed(e.target.checked)} />Stack missed occurrences
             </label>
-            <p id="recurrence-stack-help" className="text-xs text-ink-muted">{recurrenceHelp(stackMissed, frequency, weekdays)}</p>
-            <p className="text-xs text-ink-muted">Turn off stacking after completing or canceling any extra pending occurrences. Changing patterns reschedules existing pending cards in order.</p>
+            <p id="recurrence-stack-help" className="text-xs text-ink-muted">{recurrenceHelp(mode, stackMissed)}</p>
+            {source.stack_missed && <p className="text-xs text-ink-muted">Complete or cancel extra pending occurrences before turning off stacking.</p>}
+            {!calendar && <p className="text-xs text-ink-muted">Changing to this schedule recalculates the pending date from the last completion or cancellation. If there is no history, the first date stays the same.</p>}
             <div>
               <label htmlFor="recurrence-end-date" className="field-label">End date (optional)</label>
               <input id="recurrence-end-date" type="date" className="control" value={endDate} onChange={e => setEndDate(e.target.value)} />
