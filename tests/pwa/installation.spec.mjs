@@ -72,10 +72,15 @@ test('offline navigation recovers online and never caches account requests', asy
   }
   await page.evaluate(() => localStorage.removeItem('theme'));
   const cachedPaths = await page.evaluate(async () => {
-    const cache = await caches.open('will-do-it-offline-v7');
+    const names = (await caches.keys()).filter(name => name.startsWith('will-do-it-offline-'));
+    if (names.length !== 1) throw new Error('Expected exactly one active offline cache');
+    const cache = await caches.open(names[0]);
     return (await cache.keys()).map((entry) => new URL(entry.url).pathname);
   });
   expect(cachedPaths).toEqual(['/offline.html']);
+  const policy = await page.evaluate(async () =>
+    (await caches.match('/offline.html')).headers.get('content-security-policy'));
+  expect(policy).toContain("frame-ancestors 'self'");
   // Non-navigation requests must fail normally, never receive fallback HTML.
   expect(await page.evaluate(async () => {
     try { await fetch('/account-request-probe', { method: 'POST', body: '{}' }); return false; }
