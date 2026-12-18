@@ -396,13 +396,17 @@ begin
       end loop;
       last_day := new_day;
       cursor_day := case when edited.repeat_mode is not null then new_day else greatest(cursor_day, new_day) end;
-      new_due := (new_day + coalesce((pending.due_at at time zone edited.recurrence_timezone)::time, time '00:00'))
-        at time zone edited.recurrence_timezone;
-      if pending.remind_at is not null then
-        new_reminder := (new_day + ((pending.remind_at at time zone edited.recurrence_timezone)::date
-          - coalesce((pending.due_at at time zone edited.recurrence_timezone)::date, old_day))
-          + (pending.remind_at at time zone edited.recurrence_timezone)::time)
+      -- A first occurrence may have an explicit or bumped date that differs
+      -- from its reserved slot. Keep its due time and reminder verbatim.
+      if edited.repeat_mode is distinct from 'completion' or finished is not null then
+        new_due := (new_day + coalesce((pending.due_at at time zone edited.recurrence_timezone)::time, time '00:00'))
           at time zone edited.recurrence_timezone;
+        if pending.remind_at is not null then
+          new_reminder := (new_day + ((pending.remind_at at time zone edited.recurrence_timezone)::date
+            - coalesce((pending.due_at at time zone edited.recurrence_timezone)::date, old_day))
+            + (pending.remind_at at time zone edited.recurrence_timezone)::time)
+            at time zone edited.recurrence_timezone;
+        end if;
       end if;
       if pending.status = 'waiting' and pending.auto_promoted_from is not null
          and (new_due at time zone edited.recurrence_timezone)::date > today

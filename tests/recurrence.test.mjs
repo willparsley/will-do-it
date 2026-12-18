@@ -1438,6 +1438,16 @@ test('switching a first occurrence to completion keeps its first due date and re
   assert.equal((await query('select * from recurrence_sources')).length,1);
 });
 
+test('a first card bumped before switching to Last completion keeps its dates and notes', async()=>{
+  await fixture({active:true,frequency:'monthly',monthDay:1});
+  await query(`update cards set scheduled_date=current_date, due_at=now()+interval '10 days',
+    remind_at=now()+interval '8 days', notes='keep' where id=$1`,[original]);
+  const [before]=await cardSnapshot();
+  await editRecurrence({repeat_mode:'completion',base_title:'New name'});
+  const [after]=await cardSnapshot();
+  assert.deepEqual(after,{...before,title:'New name'});
+});
+
 test('calendar to completion refuses extra pending siblings and honors the latest cancellation',async()=>{
   await fixture({stack:true,daysAgo:3});
   await generate();
