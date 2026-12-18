@@ -58,14 +58,14 @@ export function CardFormCancel({ disabled }: { disabled: boolean }) {
 export const cardFormStyles = styles;
 
 // Pure render helpers keep both forms' labels, spacing, and optional sections identical.
-export function cardFields({ title, setTitle, streamId, setStreamId, status, setStatus, streams, saving, dueAt, setDueAt, remindAt, setRemindAt, notes, setNotes, recurring = false, datesInitiallyOpen = false, notesInitiallyOpen = false }: {
+export function cardFields({ title, setTitle, streamId, setStreamId, status, setStatus, streams, saving, dueAt, setDueAt, remindAt, setRemindAt, notes, setNotes, creatingRepeat = false, recurring = false, datesInitiallyOpen = false, notesInitiallyOpen = false }: {
   title: string; setTitle: (value: string) => void;
   streamId: string; setStreamId: (value: string) => void;
   status: CardStatus; setStatus: (value: CardStatus) => void;
   streams: Stream[]; saving: boolean;
   dueAt: string; setDueAt: (value: string) => void;
   remindAt: string; setRemindAt: (value: string) => void;
-  notes: string; setNotes: (value: string) => void; recurring?: boolean; datesInitiallyOpen?: boolean; notesInitiallyOpen?: boolean;
+  notes: string; setNotes: (value: string) => void; creatingRepeat?: boolean; recurring?: boolean; datesInitiallyOpen?: boolean; notesInitiallyOpen?: boolean;
 }) {
   return <>
     <div>
@@ -85,15 +85,7 @@ export function cardFields({ title, setTitle, streamId, setStreamId, status, set
       </div>
     </div>
     {recurring && <p className={styles.help}>Moving this card to another stream also moves pending occurrences and sets the stream for future ones.</p>}
-    <details className={styles.section} open={datesInitiallyOpen ? true : undefined}>
-      <summary className="focus-ring">Dates &amp; reminder <span className={styles.optional}>Optional</span></summary>
-      <div className={styles.sectionBody}>
-        <p id="card-date-help" className={styles.help}>Dates use your local time. Due and reminder days bring backlog cards into Waiting. Reminders appear in the app; no notification is sent.</p>
-        <CardDateField id="card-due" label="Due date" value={dueAt} onChange={setDueAt} disabled={saving} />
-        <CardDateField id="card-reminder" label="Reminder" value={remindAt} onChange={setRemindAt} disabled={saving} dueAt={dueAt} />
-        {(status === 'complete' || status === 'canceled') && <p className={styles.help}>Completed and canceled cards don’t show date badges. Their reminders are cleared when saved.</p>}
-      </div>
-    </details>
+    {!creatingRepeat && cardDates({ status, saving, dueAt, setDueAt, remindAt, setRemindAt, datesInitiallyOpen })}
     <details className={styles.section} open={notesInitiallyOpen ? true : undefined}>
       <summary className="focus-ring">Notes <span className={styles.optional}>Optional</span></summary>
       <div className={styles.sectionBody}>
@@ -102,4 +94,22 @@ export function cardFields({ title, setTitle, streamId, setStreamId, status, set
       </div>
     </details>
   </>;
+}
+
+export function cardDates({ status, saving, dueAt, setDueAt, remindAt, setRemindAt, datesInitiallyOpen, first = false }: {
+  status: CardStatus; saving: boolean; first?: boolean; datesInitiallyOpen?: boolean;
+  dueAt: string; setDueAt: (value: string) => void;
+  remindAt: string; setRemindAt: (value: string) => void;
+}) {
+  return (
+    <details className={styles.section} open={datesInitiallyOpen ? true : undefined}>
+      <summary className="focus-ring">{first ? 'First due date & reminder' : 'Dates & reminder'} <span className={styles.optional}>Optional</span></summary>
+      <div className={styles.sectionBody}>
+        <p id="card-date-help" className={styles.help}>{first ? 'These dates apply only to the first card. Changing them keeps your repeat settings.' : 'Dates use your local time. Due and reminder days bring backlog cards into Waiting. Reminders appear in the app; no notification is sent.'}</p>
+        <CardDateField id="card-due" label={first ? 'First due date' : 'Due date'} value={dueAt} onChange={setDueAt} disabled={saving} />
+        <CardDateField id="card-reminder" label="Reminder" value={remindAt} onChange={setRemindAt} disabled={saving} dueAt={dueAt} />
+        {(status === 'complete' || status === 'canceled') && <p className={styles.help}>Completed and canceled cards don’t show date badges. Their reminders are cleared when saved.</p>}
+      </div>
+    </details>
+  );
 }

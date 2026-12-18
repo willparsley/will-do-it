@@ -82,16 +82,24 @@ Apply `20261218024046_recurrence_modes.sql` after `20261217173948_calendar_rollo
 and before deploying the new Add Card and Edit Recurrence forms. The **Repeat based on**
 selector controls when the next occurrence starts.
 
-- **Calendar schedule** is the default for daily, weekly and monthly repeats.
+- **Calendar schedule** is the default for daily, weekly and once-a-month repeats.
   Choose one or more weekdays or a month day where applicable. Every N days
   can also follow the calendar, counting from the scheduled date. Stacking is optional.
-- **Last completion** is the default for Every N days. One card remains pending,
+- **Last completion** is the default for Every N days and non-stacking intervals
+  of two or more months. One card remains pending,
   even when overdue. Completing or canceling it starts the full interval in the
   source timezone. Weeks count seven calendar days each. Months clamp to the last
   valid day. Stacking is disabled, and weekday and month-day choices are hidden.
   Switching to this mode recalculates the pending slot from the latest completion
   or cancellation, preserving local times and reminder offsets. Without history,
   the first due date stays in place. Resolve extra pending cards before switching.
+
+The optional **First due date & reminder** section sets dates for the first card.
+Leaving it blank starts an interval today or uses the next matching calendar day.
+A Friday first date does not select Fridays. For a 30-day repeat, Last completion
+counts from the day you finish or cancel the card. Calendar schedule counts from
+the scheduled Friday. Explicit mode, month-day and stacking choices take priority
+over suggested defaults.
 
 Existing schedules keep their previous behavior until edited. A null `repeat_mode`
 uses the legacy rules. Stacking, daily, and pinned weekly/monthly sources follow

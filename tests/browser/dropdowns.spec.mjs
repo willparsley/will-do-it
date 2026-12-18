@@ -158,6 +158,24 @@ for (const theme of ['light', 'dark']) test(`card forms protect drafts and suppo
    } finally { page.off('dialog',unexpectedConfirmation); }
  }
  await addCard(page);
+ const draft=page.getByRole('dialog',{name:'Add New Card'});
+ await draft.locator('summary').filter({hasText:'Repeat'}).click();
+ await draft.locator('#card-frequency').click();
+ await page.getByRole('option',{name:'Monthly',exact:true}).click();
+ await draft.locator('#card-interval').fill('3');
+ await expect(draft.locator('#card-repeat-mode')).toContainText('Last completion');
+ await expect(draft.locator('#card-month-day')).toHaveCount(0);
+ await expect(draft.locator('#card-due')).toBeHidden();
+ await draft.locator('#card-frequency').click();
+ await page.getByRole('option',{name:'Every N days',exact:true}).click();
+ await draft.locator('#card-interval').fill('30');
+ await draft.locator('summary').filter({hasText:'First due date & reminder'}).click();
+ await draft.locator('#card-due-field').getByRole('button',{name:'Tomorrow',exact:true}).click();
+ await expect(draft.locator('#card-due')).toContainText('16');
+ await expect(draft.locator('[aria-live="polite"]').filter({hasText:'30 days after'})).toContainText('Fri');
+ await expect(draft.locator('#card-frequency')).toContainText('Every N days');
+ await expect(draft.locator('#card-repeat-mode')).toContainText('Last completion');
+ await expect(draft.getByRole('checkbox',{name:'Friday'})).toHaveCount(0);
  await page.getByLabel('Title',{exact:true}).fill('Discard this draft');
  await cancelWithoutWarning(page.getByRole('dialog',{name:'Add New Card'}));
  await addCard(page);

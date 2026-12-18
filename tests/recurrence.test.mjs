@@ -1475,6 +1475,25 @@ test('completion mode observes end dates, source ownership and stopped state',as
   assert.equal(await generate(),1);
 });
 
+for (const mode of ['calendar','completion']) test(`Friday start and a late finish use a 30-day ${mode} interval without pinning Fridays`,async()=>{
+  const card=await createWithMode({mode,frequency:'every_n_days',interval:30,due:'2026-12-18T05:00:00Z'});
+  assert.equal(card.scheduled_date,'2026-12-18');
+  await saveCard(card.id,card.status,{status:'complete'});
+  await query("update cards set completed_at='2026-12-20T17:00Z'");
+  await query("update recurrence_sources set last_completed_at='2026-12-20T17:00Z',end_date='2027-01-20T05:00Z'");
+  assert.equal(await generate(),1);
+  assert.equal((await instances())[1].day,mode==='calendar'?'2027-01-17':'2027-01-19');
+  assert.equal(await generate(),0);
+});
+
+test('an unpinned three-month repeat starts today without a first due date', async()=>{
+  const card=await createWithMode({mode:'completion',frequency:'monthly',interval:3});
+  assert.equal(card.scheduled_date,(await query("select (now() at time zone 'America/New_York')::date::text as day"))[0].day);
+  await quickAction(card.id,card.status,{status:'complete'});
+  const [{day}]=await query("select ((now() at time zone 'America/New_York')::date+interval '3 months')::date::text as day");
+  assert.equal((await instances())[1].day,day);
+});
+
 for (const override of [false,true]) test(`migration repairs Monday drift once and protects manual overrides (override=${override})`, async () => {
   await fixture({ frequency:'weekly', weekdays:[0] });
   await query(`update recurrence_sources set created_at='2026-12-01', recurrence_timezone='America/New_York',

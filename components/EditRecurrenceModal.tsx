@@ -84,13 +84,13 @@ export function RecurrenceForm({ source, streams, onClose, onRecurrenceUpdated }
   const [streamId, setStreamId] = useState(source.stream_id);
   const [frequency, setFrequency] = useState(source.frequency || 'daily');
   const [interval, setInterval] = useState<number | ''>(source.interval || 1);
+  const [stackMissed, setStackMissed] = useState(!!source.stack_missed);
   const [modeChoice, setModeChoice] = useState<RepeatMode | null>(savedRepeatMode(source));
-  const mode = modeChoice ?? defaultRepeatMode(frequency);
+  const mode = modeChoice ?? defaultRepeatMode(frequency, interval, stackMissed);
   const calendar = mode === 'calendar';
   const [weekdays, setWeekdays] = useState<number[]>(source.weekdays || []);
   const [monthDay, setMonthDay] = useState(source.month_day || (source.created_at
     ? Number(calendarDay(source.created_at, source.recurrence_timezone || undefined).slice(8)) : 1));
-  const [stackMissed, setStackMissed] = useState(!!source.stack_missed);
   const [endDate, setEndDate] = useState(source.end_date ? calendarDay(source.end_date, source.recurrence_timezone || undefined) : '');
   const [enabled, setEnabled] = useState(!source.stopped_at);
   const [saving, setSaving] = useState(false);
@@ -163,16 +163,11 @@ export function RecurrenceForm({ source, streams, onClose, onRecurrenceUpdated }
                 id="recurrence-frequency"
                 className="w-full"
                 value={frequency}
-                onValueChange={value => { setFrequency(value); setModeChoice(null); }}
+                onValueChange={value => { setFrequency(value); setModeChoice(value === source.frequency ? savedRepeatMode(source) : null); }}
                 aria-label="Repeat"
                 disabled={saving}
                 options={[{ value: 'daily', label: 'Daily' }, { value: 'every_n_days', label: 'Every N days' }, { value: 'weekly', label: 'Weekly' }, { value: 'monthly', label: 'Monthly' }]}
               />
-            </div>
-            <div>
-              <label htmlFor="recurrence-repeat-mode" className="field-label">Repeat based on</label>
-              <AppSelect id="recurrence-repeat-mode" value={mode} onValueChange={value => setModeChoice(value as RepeatMode)}
-                aria-label="Repeat based on" disabled={saving} options={REPEAT_MODES} />
             </div>
             {frequency !== 'daily' && (
               <div>
@@ -180,6 +175,11 @@ export function RecurrenceForm({ source, streams, onClose, onRecurrenceUpdated }
                 <input id="recurrence-interval" type="number" min={1} step={1} required className="control" value={interval} onChange={e => setInterval(e.target.value === '' ? '' : Number(e.target.value))} />
               </div>
             )}
+            <div>
+              <label htmlFor="recurrence-repeat-mode" className="field-label">Repeat based on</label>
+              <AppSelect id="recurrence-repeat-mode" value={mode} onValueChange={value => { setModeChoice(value as RepeatMode); if (value === 'completion') setStackMissed(false); }}
+                aria-label="Repeat based on" disabled={saving} options={REPEAT_MODES} />
+            </div>
             {calendar && frequency === 'weekly' && (
               <fieldset>
                 <legend className="field-label">On weekdays</legend>
@@ -200,7 +200,7 @@ export function RecurrenceForm({ source, streams, onClose, onRecurrenceUpdated }
                   id="recurrence-month-day"
                   className="w-full"
                   value={String(monthDay)}
-                  onValueChange={value => setMonthDay(Number(value))}
+                  onValueChange={value => { setMonthDay(Number(value)); setModeChoice('calendar'); }}
                   aria-label="Day of month"
                   disabled={saving}
                   options={MONTH_DAY_OPTIONS.map(day => ({ value: String(day), label: monthDayLabel(day) }))}
