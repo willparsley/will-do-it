@@ -1,6 +1,7 @@
 'use client';
 
-import { recurrenceHelp } from '@/lib/recurrence-help';
+import type { RepeatMode } from '@/lib/types';
+import { REPEAT_MODES, defaultRepeatMode, recurrenceHelp } from '@/lib/recurrence-help';
 import { CardFormDialog, CardFormCancel, cardFields, cardFormStyles as styles } from './CardForm';
 import { AppSelect } from '@/components/AppSelect';
 
@@ -40,6 +41,9 @@ export function AddCardModal({ cards = [], streams, onClose, onCardCreated, defa
   const [stackMissed, setStackMissed] = useState(false);
   const [frequency, setFrequency] = useState<'' | 'daily' | 'every_n_days' | 'weekly' | 'monthly'>('');
   const [recInterval, setRecInterval] = useState<number | ''>(1);
+  const [modeChoice, setModeChoice] = useState<RepeatMode | null>(null);
+  const mode = modeChoice ?? defaultRepeatMode(frequency);
+  const calendar = mode === 'calendar';
   const [weekdays, setWeekdays] = useState<number[]>([]); // 0=Sun, 1=Mon, ..., 6=Sat
   const [monthDay, setMonthDay] = useState(1); // 1..31, or -1 for the last day
   const [prerequisiteId, setPrerequisiteId] = useState('');
@@ -55,7 +59,7 @@ export function AddCardModal({ cards = [], streams, onClose, onCardCreated, defa
       setError('Choose how often this card should repeat, or close Repeat for a one-off card.');
       return;
     }
-    if (isRecurring && frequency === 'weekly' && !weekdays.length) {
+    if (isRecurring && calendar && frequency === 'weekly' && !weekdays.length) {
       setError('Choose at least one weekday for this recurrence.');
       return;
     }
@@ -75,9 +79,9 @@ export function AddCardModal({ cards = [], streams, onClose, onCardCreated, defa
             p_notes: notes.trim() || null, p_title: title.trim(), p_stream_id: streamId, p_status: status,
             p_due_at: due, p_remind_at: reminder,
             p_frequency: frequency, p_interval: frequency === 'daily' ? 1 : recInterval,
-            p_weekdays: frequency === 'weekly' ? weekdays : null,
-            p_month_day: frequency === 'monthly' ? monthDay : null,
-            p_stack_missed: stackMissed,
+            p_weekdays: calendar && frequency === 'weekly' ? weekdays : null,
+            p_month_day: calendar && frequency === 'monthly' ? monthDay : null,
+            p_stack_missed: calendar && stackMissed, p_repeat_mode: mode,
             p_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           }).single<Card>()
         : await supabase.from('cards').insert({
@@ -120,11 +124,16 @@ export function AddCardModal({ cards = [], streams, onClose, onCardCreated, defa
                     <AppSelect id="card-frequency" value={frequency} onValueChange={value => setFrequency(value as typeof frequency)} aria-label="Repeat" disabled={loading}
                       placeholder="Choose frequency" options={[{ value: 'daily', label: 'Daily' }, { value: 'every_n_days', label: 'Every N days' }, { value: 'weekly', label: 'Weekly' }, { value: 'monthly', label: 'Monthly' }]} />
                   </div>
+                  {frequency && <div>
+                    <label htmlFor="card-repeat-mode" className="field-label">Repeat based on</label>
+                    <AppSelect id="card-repeat-mode" value={mode} onValueChange={value => setModeChoice(value as RepeatMode)}
+                      aria-label="Repeat based on" disabled={loading} options={REPEAT_MODES} />
+                  </div>}
                   {frequency && frequency !== 'daily' && <div>
                     <label htmlFor="card-interval" className="field-label">Every {frequency === 'weekly' ? 'N weeks' : frequency === 'monthly' ? 'N months' : 'N days'}</label>
                     <input id="card-interval" type="number" min={1} step={1} required value={recInterval} onChange={e => setRecInterval(e.target.value === '' ? '' : Number(e.target.value))} className="control" />
                   </div>}
-                  {frequency === 'weekly' && <fieldset>
+                  {calendar && frequency === 'weekly' && <fieldset>
                     <legend className="field-label">On weekdays</legend>
                     <div className={styles.weekdays}>
                       {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day, index) => <label key={day} className={styles.weekday}>
@@ -134,15 +143,15 @@ export function AddCardModal({ cards = [], streams, onClose, onCardCreated, defa
                     </div>
                     {!weekdays.length && <p className={styles.help}>Choose at least one weekday.</p>}
                   </fieldset>}
-                  {frequency === 'monthly' && <div>
+                  {calendar && frequency === 'monthly' && <div>
                     <label htmlFor="card-month-day" className="field-label">Day of month</label>
                     <AppSelect id="card-month-day" value={String(monthDay)} onValueChange={value => setMonthDay(Number(value))} aria-label="Day of month" disabled={loading}
                       options={MONTH_DAY_OPTIONS.map(day => ({ value: String(day), label: monthDayLabel(day) }))} />
                   </div>}
-                  <div>
-                    <label className={styles.check}><input type="checkbox" checked={stackMissed} onChange={e => setStackMissed(e.target.checked)} aria-describedby="card-stack-help" />Keep missed occurrences</label>
-                    <p id="card-stack-help" className={styles.help}>{recurrenceHelp(stackMissed, frequency, weekdays)}</p>
-                  </div>
+                  {frequency && <div>
+                    <label className={styles.check}><input type="checkbox" disabled={!calendar} checked={calendar && stackMissed} onChange={e => setStackMissed(e.target.checked)} aria-describedby="card-stack-help" />Keep missed occurrences</label>
+                    <p id="card-stack-help" className={styles.help}>{recurrenceHelp(mode, stackMissed)}</p>
+                  </div>}
                   <p className={styles.help}>Choose a frequency to enable recurrence. Close Repeat to make this a one-off card. Without a due date, the first occurrence starts on the next matching day, including today. Notes apply to this first card. You can change the schedule or set an end date after creation.</p>
                 </>}
               </div>

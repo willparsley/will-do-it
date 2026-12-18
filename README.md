@@ -77,13 +77,28 @@ missed dates and keep one future instance (at most 1000 dates per refresh).
 New sources use their creator's timezone; legacy sources pin it on first
 generation so devices in different timezones agree. Direct inserts from older
 clients also acquire the source lock and receive an occurrence key.
-Apply `20261217173948_calendar_rollover.sql` after the Bump migration. Weekly
-schedules with selected weekdays and monthly schedules with a selected day stay
-on their original calendar, even after an early or late completion or cancellation.
-Every N days and weekly/monthly schedules without selected days still wait a full
-interval from completion or cancellation.
 
-For non-stacking daily and fixed calendar schedules, the next scheduled day
+Apply `20261218024046_recurrence_modes.sql` after `20261217173948_calendar_rollover.sql`
+and before deploying the new Add Card and Edit Recurrence forms. The **Repeat based on**
+selector controls when the next occurrence starts.
+
+- **Calendar schedule** is the default for daily, weekly and monthly repeats.
+  Choose one or more weekdays or a month day where applicable. Every N days
+  can also follow the calendar, counting from the scheduled date. Stacking is optional.
+- **Last completion** is the default for Every N days. One card remains pending,
+  even when overdue. Completing or canceling it starts the full interval in the
+  source timezone. Weeks count seven calendar days each. Months clamp to the last
+  valid day. Stacking is disabled, and weekday and month-day choices are hidden.
+  Switching to this mode recalculates the pending slot from the latest completion
+  or cancellation, preserving local times and reminder offsets. Without history,
+  the first due date stays in place. Resolve extra pending cards before switching.
+
+Existing schedules keep their previous behavior until edited. A null `repeat_mode`
+uses the legacy rules. Stacking, daily, and pinned weekly/monthly sources follow
+the calendar. Other unpinned sources count from completion or cancellation.
+No existing cards are rescheduled by the modes migration.
+
+For non-stacking calendar schedules, the next scheduled day
 moves the previous unfinished card to Canceled and creates one current card.
 Until then the previous card can still be overdue. Catch-up records each missed
 slot, up to 1000 per pass. The scheduled day identifies the missed occurrence.
@@ -92,7 +107,7 @@ source, a closed stream or an end date preventing the next occurrence leaves
 the last card intact. Generation runs on load, on the first visible online refresh
 after a source's day changes, and during push processing for subscribed accounts.
 
-The migration repairs active, single pending successors matching the old elapsed
+The earlier calendar rollover migration repairs active, single pending successors matching the old elapsed
 calculation. It keeps card IDs, occurrence keys, local times and reminder offsets.
 It skips manual due-day overrides, ambiguous duplicates and edited schedule
 revisions. Archived rows are unchanged.

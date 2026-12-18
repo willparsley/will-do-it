@@ -55,7 +55,7 @@ Special: "Uncategorized" stream is always `in_progress`, fixed at bottom, slight
 ### recurrence_sources
 - id, user_id, stream_id (current target)
 - base_title
-- frequency, interval, weekdays, month_day, stack_missed
+- frequency, interval, weekdays, month_day, stack_missed, repeat_mode (calendar | completion | null for legacy)
 - end_date, stopped_at
 - last_completed_at
 - recurrence_timezone, generated_through (calendar generation cursor)
@@ -109,7 +109,7 @@ Special: "Uncategorized" stream is always `in_progress`, fixed at bottom, slight
 - Configurable per source: frequency patterns (daily, every N days, specific weekdays, monthly 1st/last, etc.).
 - Edit a recurrence via the recurrence icon on any occurrence (including archived cards), or the Edit recurrence button in the card editor. The editor supports title, stream, pattern, stacking, end date, and stopping/resuming generation.
 - Source title and pattern changes update pending occurrences. Completed/canceled storage stays unchanged. Rescheduled automatic Waiting cards return to their prior backlog status only if neither their new due nor reminder day has arrived; manual/unknown Waiting and other active statuses are retained.
-- `stack_missed` keeps missed occurrences active when enabled. Otherwise daily and pinned weekly/monthly schedules cancel the unfinished occurrence when the next scheduled day arrives and keep one current card. Selected weekdays and month days stay anchored. Every N days and unpinned intervals count from completion/cancellation. Apply `20261217173948_calendar_rollover.sql` before deployment to repair matching drifted successors while preserving date overrides and archived history.
+- Add Card and Edit Recurrence offer Repeat based on. Calendar schedule defaults for daily, weekly and monthly. It uses fixed dates, optionally stacks missed occurrences, and otherwise cancels the unfinished occurrence when its successor arrives. Last completion defaults for Every N days, disables stacking, clears weekday/month-day pins and keeps one overdue card until completion or cancellation starts the full interval. Changing to Last completion recalculates the pending date from the latest terminal day, preserving the first due date if there is no history. Legacy null modes retain existing behavior. Apply `20261218024046_recurrence_modes.sql` after `20261217173948_calendar_rollover.sql` before deploying the forms.
 - Generated recurring cards use the source base title without date/week/month suffixes. Source title/pattern edits rebuild pending titles in the same plain format; existing titles are not bulk-cleaned. Apply `20261106200852_plain_recurring_titles.sql` before deployment.
 - Generation + auto-promotion runs on app load/refresh and after card creation, edits, and drag/status changes (no manual button). Users can force via pull-to-refresh or F5.
 - Auto-promote generated cards to Waiting on their due day.

@@ -122,8 +122,10 @@ for (const theme of ['light', 'dark']) test(`card forms protect drafts and suppo
    const url=new URL(route.request().url());
    if(url.origin===new URL(supabaseUrl).origin){
      let data=url.pathname.endsWith('/user')?user:url.pathname.endsWith('/streams')?streams:url.pathname.endsWith('/cards')?[card]:url.pathname.endsWith('/recurrence_sources')?[source]:0;
+     if (url.pathname.endsWith('/recurrence_sources') && url.searchParams.has('id')) data=source;
      if(route.request().method()==='POST') {
        const body=route.request().postDataJSON();calls.push({path:url.pathname,body});
+       if(url.pathname.endsWith('/save_recurrence')) data={...source,...body.p_changes};
        if(url.pathname.endsWith('/save_card') && failSave) {
          await route.fulfill({status:400,json:{message:'This card changed. Try again.'}});return;
        }
@@ -216,6 +218,14 @@ for (const theme of ['light', 'dark']) test(`card forms protect drafts and suppo
  await page.locator('#card-frequency').click();
  await page.getByRole('option',{name:'Weekly',exact:true}).click();
  await page.getByLabel('Every N weeks',{exact:true}).fill('2');
+ const mode=page.locator('#card-repeat-mode');
+ await expect(mode).toContainText('Calendar schedule');
+ await mode.click();
+ await page.getByRole('option',{name:'Last completion',exact:true}).click();
+ await expect(page.getByRole('checkbox',{name:'Monday',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('checkbox',{name:'Keep missed occurrences'})).toBeDisabled();
+ await mode.click();
+ await page.getByRole('option',{name:'Calendar schedule',exact:true}).click();
  const monday=page.getByRole('checkbox',{name:'Monday',exact:true});
  await monday.focus();await page.keyboard.press('Space');assert.equal(await monday.isChecked(),true);
  const weekday=await monday.locator('..').boundingBox();assert.ok(weekday.height>=44);
@@ -240,10 +250,18 @@ for (const theme of ['light', 'dark']) test(`card forms protect drafts and suppo
  const created=calls.find(call=>call.path.endsWith('/create_recurring_card_with_prerequisite'));
  assert.equal(created.body.p_due_at,await page.evaluate(()=>new Date(2026,9,20,10,30).toISOString()));
  assert.equal(created.body.p_remind_at,await page.evaluate(()=>new Date(2026,9,19,10,30).toISOString()));
+ assert.equal(created.body.p_repeat_mode,'calendar');
  assert.equal(created.body.p_notes,'First occurrence notes');assert.equal(created.body.p_interval,2);assert.deepEqual(created.body.p_weekdays,[1]);
  await expect(quickAdd).toBeFocused();
+ async function openEditor() {
+   await page.getByText('Walk the dog',{exact:true}).click();
+   if (isMobile) {
+     await page.getByRole('button',{name:'More actions for Walk the dog'}).click();
+     await page.getByRole('menuitem',{name:'Edit',exact:true}).click();
+   }
+ }
  // Edit is a real form: Enter saves, errors remain visible without losing the draft.
- await page.getByText('Walk the dog',{exact:true}).click();
+ await openEditor();
  dialog=page.getByRole('dialog',{name:'Edit Card'});await dialog.waitFor();
  assert.equal(await page.getByLabel('Notes',{exact:true}).inputValue(),'Bring water');
  assert.ok(await dialog.getByText(/also moves pending occurrences/).isVisible());
@@ -263,7 +281,7 @@ for (const theme of ['light', 'dark']) test(`card forms protect drafts and suppo
  const removal=calls.find(call=>call.path.endsWith('/save_card_without_recurrence'));
  assert.equal(removal.body.p_expected_source_id,'source');
  assert.equal(removal.body.p_changes.title,'Updated walk');
- await page.getByText('Walk the dog',{exact:true}).click();
+ await openEditor();
  await page.getByLabel('Title',{exact:true}).fill('Discard this edit');
  const writesBeforeCancel=calls.length;
  await cancelWithoutWarning(page.getByRole('dialog',{name:'Edit Card'}));
@@ -277,6 +295,17 @@ for (const theme of ['light', 'dark']) test(`card forms protect drafts and suppo
  await page.getByLabel('Title',{exact:true}).focus();await page.keyboard.press('Enter');
  await page.getByRole('dialog',{name:'Add New Card'}).waitFor({state:'hidden'});
  assert.equal(calls.find(call=>call.path.endsWith('/cards')).body.notes,'One-off notes');
+ await page.getByRole('button',{name:'Edit recurrence',exact:true}).click();
+ const repeat=page.locator('#recurrence-repeat-mode');
+ await expect(repeat).toContainText('Calendar schedule');
+ await repeat.click();
+ await page.getByRole('option',{name:'Last completion',exact:true}).click();
+ await expect(page.getByText('On weekdays',{exact:true})).toHaveCount(0);
+ await expect(page.getByRole('checkbox',{name:'Stack missed occurrences'})).toBeDisabled();
+ await page.getByRole('button',{name:'Save Recurrence'}).click();
+ await expect(repeat).toHaveCount(0);
+ expect(calls.find(call=>call.path.endsWith('/save_recurrence')).body.p_changes)
+   .toMatchObject({repeat_mode:'completion',weekdays:null,month_day:null,stack_missed:false});
 });
 
 for (const theme of ['light', 'dark']) test(`hide recurring filters the workspace and persists in ${theme} mode`, async ({ page }) => {

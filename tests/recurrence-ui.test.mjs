@@ -366,3 +366,31 @@ test('opening and closing Repeat creates an ordinary card', async () => {
   await nodes(tree,n=>n.type==='form')[0].props.onSubmit({preventDefault(){}});
   assert.equal(inserted.is_recurring,false);
 });
+
+for (const frequency of ['daily','every_n_days','weekly','monthly']) {
+  test(`creation sets the ${frequency} default and allows the other mode`,async()=>{
+    let saved;
+    const supabase={auth:{async getUser(){return {data:{user}};}},rpc(name,args){saved=args;return {async single(){return {data:base};}};}};
+    const ui=driver('components/AddCardModal.tsx','AddCardModal',{streams,onClose(){},onCardCreated(){}},
+      {'@/lib/supabase/client':{createClient:()=>supabase},sonner:notifications().module});
+    let tree=ui.render();
+    const field=id=>nodes(tree,n=>n.props?.id===id)[0];
+    nodes(tree,n=>n.type==='input' && n.props.type==='text')[0].props.onChange({target:{value:'Test schedule'}});
+    nodes(tree,n=>n.type==='summary' && text(n).includes('Repeat'))[0].props.onClick({preventDefault(){}});
+    tree=ui.render();
+    field('card-frequency').props.onValueChange(frequency);
+    tree=ui.render();
+    assert.equal(field('card-repeat-mode').props.value,frequency==='every_n_days'?'completion':'calendar');
+    const mode=frequency==='every_n_days'?'calendar':'completion';
+    field('card-repeat-mode').props.onValueChange(mode);
+    tree=ui.render();
+    assert.equal(nodes(tree,n=>n.props?.['aria-label']==='Monday').length,0);
+    assert.equal(field('card-month-day'),undefined);
+    assert.equal(nodes(tree,n=>n.props?.['aria-describedby']==='card-stack-help')[0].props.disabled,mode==='completion');
+    await nodes(tree,n=>n.type==='form')[0].props.onSubmit({preventDefault(){}});
+    assert.equal(saved.p_repeat_mode,mode);
+    assert.equal(saved.p_stack_missed,false);
+    assert.equal(saved.p_weekdays,null);
+    assert.equal(saved.p_month_day,null);
+  });
+}
