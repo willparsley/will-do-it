@@ -3,6 +3,14 @@ import {readFile} from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
+async function editCard(page, container, title) {
+  await container.getByText(title, { exact: true }).click();
+  if (page.viewportSize().width < 768) {
+    await page.getByRole('button', { name: 'More actions for ' + title, exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Edit', exact: true }).click();
+  }
+}
+
 const root = fileURLToPath(new URL('../../', import.meta.url));
 if (!process.env.NEXT_PUBLIC_SUPABASE_URL) process.loadEnvFile(root + '/.env.local');
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -271,13 +279,7 @@ for (const theme of ['light', 'dark']) test(`card forms protect drafts and suppo
  assert.equal(created.body.p_repeat_mode,'calendar');
  assert.equal(created.body.p_notes,'First occurrence notes');assert.equal(created.body.p_interval,2);assert.deepEqual(created.body.p_weekdays,[1]);
  await expect(quickAdd).toBeFocused();
- async function openEditor() {
-   await page.getByText('Walk the dog',{exact:true}).click();
-   if (isMobile) {
-     await page.getByRole('button',{name:'More actions for Walk the dog'}).click();
-     await page.getByRole('menuitem',{name:'Edit',exact:true}).click();
-   }
- }
+ const openEditor = () => editCard(page, page, 'Walk the dog');
  // Edit is a real form: Enter saves, errors remain visible without losing the draft.
  await openEditor();
  dialog=page.getByRole('dialog',{name:'Edit Card'});await dialog.waitFor();
@@ -466,7 +468,7 @@ for (const theme of ['light','dark']) test(`prerequisite links and softened bloc
  await dns.scrollIntoViewIfNeeded();
  await page.screenshot({path:testInfo.outputPath(`blocked-${theme}.png`),scale:'css'});
  await page.locator('.stream-row').screenshot({path:testInfo.outputPath(`blocked-row-${theme}.png`),scale:'css'});
- await dns.getByText('Update DNS settings',{exact:true}).click();
+ await editCard(page, dns, 'Update DNS settings');
  await page.getByRole('heading',{name:'Edit Card',exact:true}).waitFor();
  const prerequisite=page.locator('button[aria-label="Prerequisite card"]');
  await prerequisite.scrollIntoViewIfNeeded();
@@ -478,7 +480,7 @@ for (const theme of ['light','dark']) test(`prerequisite links and softened bloc
  await expect(page.getByRole('heading',{name:'Edit Card',exact:true})).toHaveCount(0);
  await expect(dns).not.toHaveClass(/card-blocked/);
  assert.equal(calls.find(call=>call.path.endsWith('/save_card')).body.p_changes.prerequisite_card_id,null);
- await dns.getByText('Update DNS settings',{exact:true}).click();
+ await editCard(page, dns, 'Update DNS settings');
  await page.getByRole('heading',{name:'Edit Card',exact:true}).waitFor();
  await page.locator('summary').filter({hasText:'Prerequisite'}).click();
  await page.getByRole('searchbox',{name:'Find a card'}).fill('domain');
@@ -487,7 +489,9 @@ for (const theme of ['light','dark']) test(`prerequisite links and softened bloc
  await page.getByRole('button',{name:'Save Changes',exact:true}).click();
  await expect(dns).toHaveClass(/card-blocked/);
  const buy=page.locator('.card').filter({has:page.getByText('Buy domain name',{exact:true})});
- await buy.getByTitle('Mark complete',{exact:true}).evaluate(el=>el.click());
+ if (isMobile) await buy.getByText('Buy domain name',{exact:true}).click();
+ else await buy.hover();
+ await buy.getByRole('button',{name:'Mark complete',exact:true}).first().click();
  await expect(dns).not.toHaveClass(/card-blocked/);
  await expect(dns.getByText(/Blocked by/)).toHaveCount(0);
  await addCard(page);
@@ -651,6 +655,7 @@ for (const theme of ['light','dark']) test(`recurring history saves space in All
  ]);
  assert.ok((await completed.boundingBox()).height>closed.height*3);
  await completed.getByText('Walk occurrence 0',{exact:true}).click();
+ if (page.viewportSize().width < 768) await page.getByRole('button',{name:'Edit Walk occurrence 0',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Edit Card',exact:true})).toBeVisible();
  await expect(page.getByLabel('Title',{exact:true})).toHaveValue('Walk occurrence 0');
  await page.getByRole('button',{name:'Cancel',exact:true}).click();
